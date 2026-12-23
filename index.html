@@ -670,7 +670,8 @@ async function loadRecipe(id, { keepSeq, hqCounts } = {}) {
       DifficultyFactor: f.DifficultyFactor, QualityFactor: f.QualityFactor, DurabilityFactor: f.DurabilityFactor,
       reqCraft: f.RequiredCraftsmanship, reqControl: f.RequiredControl, mqf: f.MaterialQualityFactor,
       canHq: f.CanHq, IsExpert: f.IsExpert,
-      ings: f.Ingredient.map((ing, i) => ({ name: ing.fields.Name, icon: ing.fields.Icon, canHq: ing.fields.CanBeHq, lvl: ing.fields["LevelItem@as(raw)"], amt: f.AmountIngredient[i] }))
+      // 空きの素材枠（値が -1）はデータが付かないため、fields が無くても止まらないようにする
+      ings: f.Ingredient.map((ing, i) => ({ name: ing.fields?.Name, icon: ing.fields?.Icon, canHq: ing.fields?.CanBeHq, lvl: ing.fields?.["LevelItem@as(raw)"], amt: f.AmountIngredient[i] }))
         .filter(x => x.amt > 0 && x.name),
     };
     hq = recipe.ings.map((x, i) => Math.min(x.amt, Math.max(0, hqCounts?.[i] || 0)));
