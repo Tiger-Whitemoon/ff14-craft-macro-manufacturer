@@ -2,7 +2,7 @@
 
 FINAL FANTASY XIV のクラフター向け非公式Webツールです。作りたいアイテムと自分のステータス（レベル・作業精度・加工精度・CP）を入れると、完成できるスキル回しを自動で組み、ゲームにそのまま貼れるマクロ文を出力します。
 
-**公開ページ：** https://tiger-whitemoon.github.io/ff14-craft-macro-manufacture/
+**公開ページ：** https://ff14-craft.com/craft-macro-manufacturer/
 
 ## 主な機能
 
