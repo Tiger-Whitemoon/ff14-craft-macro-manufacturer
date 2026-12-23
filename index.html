@@ -1,0 +1,1006 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>クラフターマクロメーカー</title>
+<meta name="description" content="FF14のレシピとステータスから、完成できるクラフターのマクロを自動で組む非公式ツール">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: 作業台のような1列構成。レシピ → ステータス → 手順（パレット・計算表）→ マクロ */
+:root {
+  --bg: #eef0f3;
+  --surface: #f9fafb;
+  --line: #cfd5dd;
+  --fg: #1c2330;
+  --muted: #5b6575;
+  --accent: #1f6f7a;      /* エーテライト色（装備クラフトプランナーと共通） */
+  --accent-soft: #d6eaec;
+  --brass: #9a6b1f;       /* 品質・HQの真鍮色 */
+  --brass-soft: #f1e6d2;
+  --warn: #b3412e;
+  --warn-soft: #f6dfda;
+  --ok: #2f7a4a;
+  --font-display: "Shippori Mincho B1", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --font-body: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --radius: 6px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12161d; --surface: #1a2029; --line: #2e3744; --fg: #e3e7ee; --muted: #9aa5b5;
+  --accent: #5bb8c4; --accent-soft: #1d3a40; --brass: #d9a54c; --brass-soft: #3a2f1c; --warn: #ec7a64; --warn-soft: #3d2420; --ok: #6cc28c; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12161d; --surface: #1a2029; --line: #2e3744; --fg: #e3e7ee; --muted: #9aa5b5;
+  --accent: #5bb8c4; --accent-soft: #1d3a40; --brass: #d9a54c; --brass-soft: #3a2f1c; --warn: #ec7a64; --warn-soft: #3d2420; --ok: #6cc28c; color-scheme: dark }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+img { max-width: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 24px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 28px; }
+.wrap > * { min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(1.5rem, 4vw, 2.1rem); font-weight: 800; letter-spacing: .02em; }
+h2 { font-size: 1.25rem; font-weight: 600; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+h2 small, h3 small { font-family: var(--font-body); font-size: .8rem; color: var(--muted); font-weight: 400; }
+h3 { font-size: 1rem; font-weight: 600; }
+a { color: var(--accent); }
+.sub { color: var(--muted); margin: 4px 0 0; max-width: 62ch; }
+.num { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 14px; min-width: 0; }
+.field { display: grid; gap: 4px; min-width: 0; }
+.field > span { font-size: .78rem; color: var(--muted); letter-spacing: .04em; }
+.field input, .field select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.btn { padding: 8px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 700; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.small { padding: 4px 10px; font-size: .85rem; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.status { font-size: .9rem; color: var(--muted); margin: 0; min-height: 1.5em; }
+.status.error { color: var(--warn); }
+.note { font-size: .85rem; color: var(--muted); margin: 0; }
+.warnbox { background: var(--warn-soft); color: var(--warn); border-radius: var(--radius); padding: 8px 12px; font-size: .88rem; }
+.ico { width: 32px; height: 32px; border-radius: 4px; flex: none; background: var(--bg); }
+.ico.lg { width: 44px; height: 44px; }
+.ico.sm { width: 24px; height: 24px; }
+
+/* レシピ検索 */
+.search { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.search input { padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); min-width: 0; }
+.results { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 320px; overflow-y: auto; }
+.results button { width: 100%; display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; text-align: left;
+  padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); cursor: pointer; }
+.results button:hover { border-color: var(--accent); }
+.results .meta, .recipe .meta { font-size: .8rem; color: var(--muted); }
+.stars { color: var(--brass); letter-spacing: .1em; }
+.recipe-head { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.recipe-head .name { font-weight: 700; font-size: 1.05rem; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 0; }
+.facts div { background: var(--bg); border-radius: var(--radius); padding: 6px 10px; min-width: 0; }
+.facts dt { font-size: .72rem; color: var(--muted); letter-spacing: .04em; }
+.facts dd { margin: 0; font-family: var(--font-data); font-variant-numeric: tabular-nums; font-size: 1.02rem; }
+.hq-list { display: grid; gap: 6px; }
+.hq-item { display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; align-items: center; font-size: .9rem; }
+.hq-item input { width: 4.5em; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); text-align: right; font-family: var(--font-data); }
+
+/* ステータス */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px 16px; }
+
+/* 手順 */
+.solver-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 18px; }
+.meter { display: grid; gap: 4px; }
+.meter .label { display: flex; justify-content: space-between; font-size: .82rem; color: var(--muted); gap: 8px; }
+.meter .label b { color: var(--fg); font-family: var(--font-data); font-weight: 500; }
+.bar { height: 8px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); width: 0; }
+.bar.q i { background: var(--brass); }
+.verdict { font-weight: 700; }
+.verdict.ok { color: var(--ok); }
+.verdict.bad { color: var(--warn); }
+.palette { display: grid; gap: 10px; }
+.palette .group { display: grid; gap: 6px; }
+.palette .group > span { font-size: .75rem; color: var(--muted); letter-spacing: .06em; }
+.palette .skills { display: flex; flex-wrap: wrap; gap: 6px; }
+.skill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--bg); cursor: pointer; font-size: .85rem; }
+.skill:hover:not(:disabled) { border-color: var(--accent); }
+.skill:disabled { opacity: .4; cursor: not-allowed; }
+.skill .cp { font-family: var(--font-data); font-size: .72rem; color: var(--muted); }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: .88rem; }
+th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; white-space: nowrap; }
+th { font-size: .72rem; letter-spacing: .06em; color: var(--muted); font-weight: 500; background: var(--bg); }
+td.r, th.r { text-align: right; }
+tr:last-child td { border-bottom: 0; }
+td.n { color: var(--muted); font-family: var(--font-data); }
+td .sk { display: flex; align-items: center; gap: 6px; }
+tr.err td { background: var(--warn-soft); }
+tr.err .why { color: var(--warn); font-size: .8rem; }
+tr.skip td { color: var(--muted); opacity: .6; }
+tr.done td { background: color-mix(in srgb, var(--ok) 10%, transparent); }
+tr.drag-over td { border-top: 2px solid var(--accent); }
+tr[draggable=true] { cursor: grab; }
+.buffs { display: flex; gap: 4px; flex-wrap: wrap; }
+.buff { font-size: .7rem; padding: 0 5px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); }
+.ops { display: flex; gap: 2px; }
+.ops button { border: 1px solid var(--line); background: var(--bg); border-radius: 4px; padding: 0 7px; cursor: pointer; line-height: 1.6; }
+.ops button:hover { border-color: var(--accent); }
+.empty { color: var(--muted); font-size: .9rem; }
+
+/* マクロ */
+.macros { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.macro { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+.macro header { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); gap: 8px; }
+.macro header b { font-family: var(--font-display); }
+.macro pre { margin: 0; padding: 10px; font-family: var(--font-data); font-size: .8rem; line-height: 1.55; overflow-x: auto; user-select: all; }
+.opts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .9rem; }
+.opts label { display: flex; gap: 6px; align-items: center; }
+footer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 4px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) { .bar i { transition: width .2s; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>クラフターマクロメーカー</h1>
+    <p class="sub">作りたいアイテムと自分のステータスを入れると、完成できるスキル回しを自動で組み、ゲームに貼れるマクロにします。手順は自分で並べ替えて調整できます。</p>
+  </header>
+
+  <!-- レシピ -->
+  <section aria-labelledby="recipeTitle" class="panel">
+    <h2 id="recipeTitle">1. レシピ <small>作るアイテムを名前で検索</small></h2>
+    <form class="search" id="searchForm">
+      <label class="sr" for="q">アイテム名</label>
+      <input id="q" type="search" placeholder="例：ピーコック、マルエージング" autocomplete="off">
+      <button class="btn primary" type="submit" id="searchBtn">検索</button>
+    </form>
+    <p class="status" id="searchStatus" role="status" aria-live="polite"></p>
+    <ul class="results" id="results"></ul>
+    <div id="recipeBox" class="recipe" hidden></div>
+  </section>
+
+  <!-- ステータス -->
+  <section aria-labelledby="statsTitle" class="panel">
+    <h2 id="statsTitle">2. ステータス <small id="statsJob">レシピを選ぶと製作職が決まります</small></h2>
+    <div class="stats">
+      <label class="field"><span>レベル</span><input id="stLevel" type="number" min="1" max="100" inputmode="numeric"></label>
+      <label class="field"><span>作業精度</span><input id="stCraft" type="number" min="0" inputmode="numeric" placeholder="例：5400"></label>
+      <label class="field"><span>加工精度</span><input id="stControl" type="number" min="0" inputmode="numeric" placeholder="例：5000"></label>
+      <label class="field"><span>CP</span><input id="stCp" type="number" min="0" inputmode="numeric" placeholder="例：650"></label>
+    </div>
+    <p class="note" id="statsNote">食事・薬を使う場合は、使ったあとの数値を入れてください。製作職ごとに保存されます。</p>
+  </section>
+
+  <!-- 手順 -->
+  <section aria-labelledby="seqTitle" class="panel">
+    <h2 id="seqTitle">3. 手順 <small>自動で提案し、必要なら自分で調整</small></h2>
+    <div class="solver-bar">
+      <button class="btn primary" type="button" id="solveBtn">自動で提案</button>
+      <label class="field" style="grid-auto-flow:column;align-items:center;gap:6px"><span>探索の幅</span>
+        <select id="width"><option value="300">速い</option><option value="1000" selected>標準</option><option value="3000">丁寧</option></select></label>
+      <button class="btn" type="button" id="stopBtn" hidden>中止</button>
+      <button class="btn" type="button" id="clearBtn">手順をすべて消す</button>
+      <span class="status" id="solveStatus" role="status" aria-live="polite"></span>
+    </div>
+    <div class="meters" id="meters"></div>
+    <p class="note" id="verdict"></p>
+    <div class="palette" id="palette"></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>スキル</th><th class="r">進捗</th><th class="r">品質</th><th class="r">耐久</th><th class="r">CP</th><th class="r">IQ</th><th>効果中</th><th>並べ替え</th></tr></thead>
+        <tbody id="seqBody"><tr><td colspan="9" class="empty">「自動で提案」を押すか、上のスキルを押して手順を作ってください。</td></tr></tbody>
+      </table>
+    </div>
+    <p class="note">状態（高品質など）の変化は考えず、常に「通常」として計算しています。提案は最良とは限りません。</p>
+  </section>
+
+  <!-- マクロ -->
+  <section aria-labelledby="macroTitle" class="panel">
+    <h2 id="macroTitle">4. マクロ <small>1つずつコピーしてゲームのマクロに貼り付け</small></h2>
+    <div class="opts">
+      <label><input type="radio" name="wait" value="std" id="waitStd" checked> 待ち時間：標準（作業・加工3秒、バフ2秒）</label>
+      <label><input type="radio" name="wait" value="slow" id="waitSlow"> ゆっくり（すべて3秒）</label>
+      <label><input type="checkbox" id="optEcho" checked> 区切りの通知を入れる</label>
+      <label><input type="checkbox" id="optLock"> /mlock を入れる</label>
+    </div>
+    <div class="macros" id="macros"><p class="empty">手順を作るとマクロが表示されます。</p></div>
+    <div class="row">
+      <button class="btn" type="button" id="shareBtn">この手順の共有リンクをコピー</button>
+      <span class="status" id="copyStatus" role="status" aria-live="polite"></span>
+    </div>
+    <textarea id="copyArea" class="sr" aria-hidden="true" tabindex="-1"></textarea>
+    <p class="warnbox">マクロを使う前に、必ず「製作練習」で最後まで動くか確かめてください。</p>
+  </section>
+
+  <footer>
+    <span>非公式のファンツールです。株式会社スクウェア・エニックスとは関係ありません。</span>
+    <span>記載されているアイテム名・スキル名・アイコン等の著作権は © SQUARE ENIX に帰属します。</span>
+    <span>ツール本体 © 2026 Tiger_Whitemoon. All rights reserved. 無断での複製・改変・再配布・転載を禁じます。</span>
+    <span>ゲームデータ：<a href="https://v2.xivapi.com/" target="_blank" rel="noopener">XIVAPI</a> ／ 詳細確認：<a href="https://jp.finalfantasyxiv.com/lodestone/playguide/db/" target="_blank" rel="noopener">エオルゼアデータベース</a></span>
+  </footer>
+</div>
+
+<script>
+// 計算エンジン（画面と Web Worker の両方で使う）。
+// 状態は「通常」が続く前提。数値は整数で扱い、各計算の最後で切り捨てる。
+function ENGINE() {
+  "use strict";
+
+  // スキル定義。name はゲーム内の日本語名（API から取れたものに置き換える）
+  // kind: synth=作業を進める / touch=品質を上げる / both / buff / repair / other
+  const ACTIONS = {
+    basicSynth:    { name: "作業", lv: 1, cp: 0, dur: 10, kind: "synth", prog: lv => (lv >= 31 ? 120 : 100) },
+    basicTouch:    { name: "加工", lv: 5, cp: 18, dur: 10, kind: "touch", qual: () => 100 },
+    mastersMend:   { name: "マスターズメンド", lv: 7, cp: 88, dur: 0, kind: "repair" },
+    observe:       { name: "経過観察", lv: 13, cp: 7, dur: 0, kind: "other" },
+    wasteNot:      { name: "倹約", lv: 15, cp: 56, dur: 0, kind: "buff" },
+    veneration:    { name: "ヴェネレーション", lv: 15, cp: 18, dur: 0, kind: "buff" },
+    standardTouch: { name: "中級加工", lv: 18, cp: 32, dur: 10, kind: "touch", qual: () => 125 },
+    greatStrides:  { name: "グレートストライド", lv: 21, cp: 32, dur: 0, kind: "buff" },
+    innovation:    { name: "イノベーション", lv: 26, cp: 18, dur: 0, kind: "buff" },
+    finalAppraisal:{ name: "最終確認", lv: 42, cp: 1, dur: 0, kind: "buff", noTurn: true },
+    wasteNot2:     { name: "長期倹約", lv: 47, cp: 98, dur: 0, kind: "buff" },
+    byregot:       { name: "ビエルゴの祝福", lv: 50, cp: 24, dur: 10, kind: "touch", qual: () => 100 },
+    muscleMemory:  { name: "確信", lv: 54, cp: 6, dur: 10, kind: "synth", prog: () => 300 },
+    carefulSynth:  { name: "模範作業", lv: 62, cp: 7, dur: 10, kind: "synth", prog: lv => (lv >= 82 ? 180 : 150) },
+    manipulation:  { name: "マニピュレーション", lv: 65, cp: 96, dur: 0, kind: "buff" },
+    prudentTouch:  { name: "倹約加工", lv: 66, cp: 25, dur: 5, kind: "touch", qual: () => 100 },
+    advancedTouch: { name: "上級加工", lv: 68, cp: 46, dur: 10, kind: "touch", qual: () => 150 },
+    reflect:       { name: "真価", lv: 69, cp: 6, dur: 10, kind: "touch", qual: () => 300 },
+    prepTouch:     { name: "下地加工", lv: 71, cp: 40, dur: 20, kind: "touch", qual: () => 200 },
+    groundwork:    { name: "下地作業", lv: 72, cp: 18, dur: 20, kind: "synth", prog: lv => (lv >= 86 ? 360 : 300) },
+    delicateSynth: { name: "精密作業", lv: 76, cp: 32, dur: 10, kind: "both", prog: lv => (lv >= 94 ? 150 : 100), qual: () => 100 },
+    trainedEye:    { name: "匠の早業", lv: 80, cp: 250, dur: 10, kind: "touch" },
+    prudentSynth:  { name: "倹約作業", lv: 88, cp: 18, dur: 5, kind: "synth", prog: () => 180 },
+    trainedFinesse:{ name: "匠の神業", lv: 90, cp: 32, dur: 0, kind: "touch", qual: () => 100 },
+    refinedTouch:  { name: "洗練加工", lv: 92, cp: 24, dur: 10, kind: "touch", qual: () => 100 },
+    immaculateMend:{ name: "パーフェクトメンド", lv: 98, cp: 112, dur: 0, kind: "repair" },
+    trainedPerfection: { name: "匠の絶技", lv: 100, cp: 0, dur: 0, kind: "other" },
+  };
+  const KEYS = Object.keys(ACTIONS);
+  // 共有URL用の短い番号（順番は変えない。追加は末尾へ）
+  const CODE = KEYS.reduce((m, k, i) => ((m[k] = i), m), {});
+
+  // バフの効果ターン
+  const BUFF_TURNS = { innovation: 4, veneration: 4, greatStrides: 3, wasteNot: 4, wasteNot2: 8, manipulation: 8, muscleMemory: 5, finalAppraisal: 5 };
+
+  function recipeValues(r) {
+    return {
+      difficulty: Math.floor(r.rlt.Difficulty * r.DifficultyFactor / 100),
+      maxQuality: Math.floor(r.rlt.Quality * r.QualityFactor / 100),
+      durability: Math.floor(r.rlt.Durability * r.DurabilityFactor / 100),
+    };
+  }
+
+  // ctx: 1回の製作で変わらない値
+  function makeContext(recipe, stats, initialQuality = 0) {
+    const v = recipeValues(recipe), t = recipe.rlt;
+    let bp = Math.floor(stats.craftsmanship * 10 / t.ProgressDivider + 2);
+    let bq = Math.floor(stats.control * 10 / t.QualityDivider + 35);
+    if (stats.level <= t.ClassJobLevel) {
+      bp = Math.floor(bp * t.ProgressModifier / 100);
+      bq = Math.floor(bq * t.QualityModifier / 100);
+    }
+    return {
+      ...v, bp, bq, level: stats.level, cpMax: stats.cp, recipeLevel: t.ClassJobLevel,
+      expert: !!recipe.IsExpert, initialQuality: Math.min(initialQuality, v.maxQuality),
+    };
+  }
+
+  function initialState(ctx) {
+    return {
+      progress: 0, quality: ctx.initialQuality, durability: ctx.durability, cp: ctx.cpMax,
+      iq: 0, step: 0, combo: null,
+      inno: 0, ven: 0, gs: 0, wn: 0, manip: 0, mm: 0, fa: 0,
+      tpActive: false, tpUsed: false, done: false, failed: false,
+    };
+  }
+
+  function cpCost(key, s) {
+    if (key === "standardTouch" && s.combo === "basicTouch") return 18;
+    if (key === "advancedTouch" && (s.combo === "standardTouchCombo" || s.combo === "observe")) return 18;
+    return ACTIONS[key].cp;
+  }
+
+  // 使えない理由（使えるなら null）
+  function blockReason(key, s, ctx) {
+    const a = ACTIONS[key];
+    if (s.done) return "すでに完成しています";
+    if (s.failed) return "すでに失敗しています";
+    if (ctx.level < a.lv) return `Lv${a.lv}で習得`;
+    if (cpCost(key, s) > s.cp) return "CPが足りません";
+    if ((key === "muscleMemory" || key === "reflect" || key === "trainedEye") && s.step > 0) return "1手目にしか使えません";
+    if (key === "trainedEye" && (ctx.expert || ctx.level < ctx.recipeLevel + 10)) return "レシピLvより10以上高いレベルが必要です";
+    if ((key === "prudentTouch" || key === "prudentSynth") && s.wn > 0) return "倹約の効果中は使えません";
+    if (key === "byregot" && s.iq < 1) return "インナークワイエットが1以上必要です";
+    if (key === "trainedFinesse" && s.iq < 10) return "インナークワイエットが10必要です";
+    if (key === "trainedPerfection" && s.tpUsed) return "1回の製作で1回までです";
+    return null;
+  }
+
+  // 1手進める。使えない場合は null を返す
+  function apply(s0, key, ctx) {
+    if (blockReason(key, s0, ctx)) return null;
+    const a = ACTIONS[key];
+    const s = { ...s0 };
+    s.cp -= cpCost(key, s0);
+
+    if (a.noTurn) { // 最終確認：ターンを消費しない
+      s.fa = BUFF_TURNS.finalAppraisal;
+      return s;
+    }
+
+    // 耐久消費
+    let durCost = a.dur;
+    if (durCost > 0 && s.tpActive) { durCost = 0; s.tpActive = false; }
+    if (durCost > 0 && s.wn > 0) durCost = Math.ceil(durCost / 2);
+
+    // 作業
+    if (a.prog) {
+      let eff = a.prog(ctx.level);
+      if (key === "groundwork" && s0.durability < durCost) eff = Math.floor(eff / 2);
+      const bonus = (s.ven > 0 ? 50 : 0) + (s.mm > 0 ? 100 : 0);
+      s.progress += Math.floor(ctx.bp * eff * (100 + bonus) / 10000);
+      if (s.mm > 0 && key !== "muscleMemory") s.mm = 0;
+      if (s.fa > 0 && s.progress >= ctx.difficulty) { s.progress = ctx.difficulty - 1; s.fa = 0; }
+    }
+
+    // 加工
+    if (a.kind === "touch" || a.kind === "both") {
+      if (key === "trainedEye") {
+        s.quality = Math.max(s.quality, ctx.maxQuality);
+      } else {
+        let eff = a.qual();
+        if (key === "byregot") eff = 100 + 20 * s.iq;
+        const bonus = (s.inno > 0 ? 50 : 0) + (s.gs > 0 ? 100 : 0);
+        s.quality += Math.floor(ctx.bq * eff * (10 + s.iq) * (100 + bonus) / 100000);
+        s.gs = 0;
+      }
+      let gain = 1;
+      if (key === "prepTouch" || key === "reflect") gain = 2;
+      if (key === "refinedTouch" && s0.combo === "basicTouch") gain = 2;
+      if (key === "trainedFinesse" || key === "trainedEye") gain = 0;
+      if (key === "byregot") s.iq = 0; else s.iq = Math.min(10, s.iq + gain);
+    }
+    if (key === "delicateSynth") { /* 精密作業は IQ+1（上で処理済み） */ }
+
+    s.durability -= durCost;
+
+    // 完成・失敗の判定
+    if (s.progress >= ctx.difficulty) { s.done = true; s.step++; return s; }
+    if (s.durability <= 0) { s.failed = true; s.step++; return s; }
+
+    // 回復
+    if (key === "mastersMend") s.durability = Math.min(ctx.durability, s.durability + 30);
+    if (key === "immaculateMend") s.durability = ctx.durability;
+    if (s0.manip > 0 && key !== "manipulation") s.durability = Math.min(ctx.durability, s.durability + 5);
+
+    // バフの残りターンを減らす（この手で付けたバフは減らさない）
+    for (const b of ["inno", "ven", "gs", "wn", "manip", "mm", "fa"]) if (s[b] > 0) s[b]--;
+    if (key === "innovation") s.inno = BUFF_TURNS.innovation;
+    if (key === "veneration") s.ven = BUFF_TURNS.veneration;
+    if (key === "greatStrides") s.gs = BUFF_TURNS.greatStrides;
+    if (key === "wasteNot") s.wn = BUFF_TURNS.wasteNot;
+    if (key === "wasteNot2") s.wn = BUFF_TURNS.wasteNot2;
+    if (key === "manipulation") s.manip = BUFF_TURNS.manipulation;
+    if (key === "muscleMemory") s.mm = BUFF_TURNS.muscleMemory;
+    if (key === "trainedPerfection") { s.tpActive = true; s.tpUsed = true; }
+
+    // コンボ
+    if (key === "standardTouch" && s0.combo === "basicTouch") s.combo = "standardTouchCombo";
+    else s.combo = key;
+    s.step++;
+    return s;
+  }
+
+  // 手順全体を計算。各手の結果（使えなかった手は理由付き）を返す
+  function simulate(ctx, seq) {
+    let s = initialState(ctx);
+    const rows = [];
+    for (const key of seq) {
+      const reason = blockReason(key, s, ctx);
+      if (reason) { rows.push({ key, error: reason, state: s }); s = { ...s, blocked: true }; break; }
+      s = apply(s, key, ctx);
+      rows.push({ key, state: s });
+      if (s.done || s.failed) break;
+    }
+    return { rows, final: s, stoppedAt: rows.length < seq.length ? rows.length : -1 };
+  }
+
+  return { ACTIONS, KEYS, CODE, BUFF_TURNS, recipeValues, makeContext, initialState, apply, simulate, blockReason, cpCost };
+}
+
+// 自動提案（Web Worker の中で動かす）
+function SOLVER(E) {
+  "use strict";
+  const A = E.ACTIONS;
+
+  function solve(ctx, opts, onProgress, shouldStop) {
+    const width = opts.width || 2000, maxDepth = opts.maxDepth || 50;
+    const has = k => A[k].lv <= ctx.level;
+    const usable = E.KEYS.filter(k => has(k) && k !== "finalAppraisal" && !(k === "trainedEye" && (ctx.expert || ctx.level < ctx.recipeLevel + 10)));
+    const qCap = ctx.maxQuality;
+    const wCP = ctx.bq * 2.2 / 2 / 18, wDur = ctx.bq * 2.2 / 2 / 10;
+
+    // ---- 仕上げ：作業系スキルだけで完成させる手順を、いくつかの型で実際に計算して確かめる ----
+    const SYN = ["basicSynth", "carefulSynth", "prudentSynth", "groundwork"].filter(has);
+    const POLICIES = [
+      ["carefulSynth", "basicSynth"],
+      ["groundwork", "carefulSynth", "basicSynth"],
+      ["prudentSynth", "carefulSynth", "basicSynth"],
+      ["basicSynth"],
+    ].map(p => p.filter(has)).filter((p, i, arr) => p.length && arr.findIndex(q => q.join() === p.join()) === i);
+    const PREFIX = [[], ["veneration"], ["immaculateMend"], ["immaculateMend", "veneration"], ["mastersMend"], ["mastersMend", "veneration"]]
+      .filter(p => p.every(has));
+
+    function runPolicy(s0, prefix, policy) {
+      let s = s0; const seq = [];
+      for (const k of prefix) { const n = E.apply(s, k, ctx); if (!n || n.failed) return null; s = n; seq.push(k); }
+      for (let i = 0; i < 30 && !s.done; i++) {
+        let fin = null; // その1手で完成するなら、一番安いスキルで完成させる
+        for (const k of SYN) {
+          const n = E.apply(s, k, ctx);
+          if (n && n.done && (!fin || n.cp > fin.n.cp)) fin = { k, n };
+        }
+        if (fin) { s = fin.n; seq.push(fin.k); break; }
+        let moved = false;
+        for (const k of policy) {
+          const n = E.apply(s, k, ctx);
+          if (!n || n.failed) continue;
+          s = n; seq.push(k); moved = true; break;
+        }
+        if (!moved) return null;
+      }
+      return s.done ? { seq, cp: s.cp } : null;
+    }
+    const finMemo = new Map();
+    function finish(s) {
+      const key = `${s.progress}|${s.durability}|${s.cp}|${s.ven}|${s.mm}|${s.wn}|${s.manip}|${s.tpActive ? 1 : 0}${s.tpUsed ? 1 : 0}`;
+      const hit = finMemo.get(key);
+      if (hit !== undefined) return hit;
+      let best = null;
+      for (const pre of PREFIX) for (const pol of POLICIES) {
+        const r = runPolicy(s, pre, pol);
+        if (r && (!best || r.cp > best.cp || (r.cp === best.cp && r.seq.length < best.seq.length))) best = r;
+      }
+      if (finMemo.size > 200000) finMemo.clear();
+      finMemo.set(key, best);
+      return best;
+    }
+
+    // ---- 残りのCP・耐久でまだ上げられる品質の見積もり ----
+    const hasImm = has("immaculateMend"), hasMend = has("mastersMend"), hasInno = has("innovation"), hasByr = has("byregot"), hasGS = has("greatStrides");
+    function potential(s, cpLeft) {
+      let q = s.quality;
+      if (q >= qCap) return qCap;
+      let cp = cpLeft, dur = Math.max(0, s.durability - 10), iq = s.iq, inno = s.inno, mended = 0;
+      for (let i = 0; i < 40; i++) {
+        if (cp < 18 + (hasByr ? 24 : 0)) break;
+        if (dur < 10) {
+          if (hasImm && cp >= 112 + 18 && mended < 2) { cp -= 112; dur = ctx.durability - 10; mended++; }
+          else if (hasMend && cp >= 88 + 18 && mended < 3) { cp -= 88; dur += 30; mended++; }
+          else break;
+        }
+        if (hasInno && inno === 0 && cp >= 36) { cp -= 18; inno = 4; }
+        q += Math.floor(ctx.bq * (10 + iq) * (inno > 0 ? 150 : 100) / 1000);
+        iq = Math.min(10, iq + 1); cp -= 18; dur -= 10; if (inno > 0) inno--;
+        if (q >= qCap) return qCap;
+      }
+      if (hasByr && iq > 0 && cp >= 24 && dur >= 0) {
+        const gs = hasGS && cp >= 56 ? 100 : 0;
+        q += Math.floor(ctx.bq * (100 + 20 * iq) * (10 + iq) * (100 + (inno > 0 ? 50 : 0) + gs) / 100000);
+      }
+      return Math.min(q, qCap);
+    }
+
+    const stateKey = s => `${s.progress}|${Math.min(s.quality, qCap)}|${s.durability}|${s.cp}|${s.iq}|${s.inno}|${s.ven}|${s.gs}|${s.wn}|${s.manip}|${s.mm}|${s.combo}|${s.tpActive ? 1 : 0}${s.tpUsed ? 1 : 0}`;
+    const better = (a, b) => !b || a.quality > b.quality || (a.quality === b.quality && (a.seq.length < b.seq.length || (a.seq.length === b.seq.length && a.cp > b.cp)));
+
+    let best = null;
+    const consider = (seq, quality, cp) => {
+      const cand = { seq, quality: Math.min(quality, qCap), cp };
+      if (better(cand, best)) best = cand;
+    };
+
+    let beam = [{ s: E.initialState(ctx), seq: [] }];
+    for (let depth = 0; depth < maxDepth && beam.length; depth++) {
+      if (shouldStop && shouldStop()) break;
+      const next = new Map();
+      for (const node of beam) {
+        const s = node.s;
+        if (s.quality >= qCap) continue; // 品質は最大。仕上げは finish() で済んでいる
+        for (const k of usable) {
+          // 明らかに無駄な手を省く
+          if (k === "innovation" && s.inno > 1) continue;
+          if (k === "veneration" && s.ven > 1) continue;
+          if (k === "greatStrides" && s.gs > 0) continue;
+          if ((k === "wasteNot" || k === "wasteNot2") && s.wn > 0) continue;
+          if (k === "manipulation" && s.manip > 1) continue;
+          if (k === "mastersMend" && ctx.durability - s.durability < 25) continue;
+          if (k === "immaculateMend" && ctx.durability - s.durability < 45) continue;
+          if (k === "observe" && (s.combo === "observe" || !has("advancedTouch"))) continue;
+          if (k === "trainedPerfection" && s.durability < 20) continue;
+          const n = E.apply(s, k, ctx);
+          if (!n || n.failed) continue;
+          const seq = node.seq.concat(k);
+          if (n.done) { consider(seq, n.quality, n.cp); continue; }
+          const key = stateKey(n);
+          if (!next.has(key)) next.set(key, { s: n, seq });
+        }
+      }
+      // 品質とIQでざっと並べ、上から順に「仕上げられるか」を確かめて残す
+      const cand = [...next.values()];
+      const progValue = (7 * wCP + 10 * wDur * 0.5) / Math.max(1, ctx.bp * 1.8);
+      for (const c of cand) {
+        const q = Math.min(c.s.quality, qCap);
+        c.pre = q + (q < qCap ? c.s.iq * ctx.bq * 0.12 : 0) + wCP * c.s.cp + wDur * c.s.durability * 0.5 + progValue * Math.min(c.s.progress, ctx.difficulty);
+      }
+      cand.sort((a, b) => b.pre - a.pre);
+      const kept = [];
+      for (const c of cand) {
+        if (kept.length >= width * 2) break;
+        const fin = finish(c.s);
+        if (!fin) continue;
+        consider(c.seq.concat(fin.seq), c.s.quality, fin.cp);
+        c.score = opts.mode === "simple"
+          ? Math.min(c.s.quality, qCap) + (c.s.quality < qCap ? c.s.iq * ctx.bq * 0.12 : 0) + wCP * fin.cp + wDur * c.s.durability * 0.5
+          : potential(c.s, fin.cp) + Math.min(c.s.quality, qCap) * 0.05 + fin.cp * 0.01;
+        kept.push(c);
+      }
+      kept.sort((a, b) => b.score - a.score);
+      beam = kept.slice(0, width);
+      if (onProgress) onProgress(depth + 1, best);
+    }
+    return best;
+  }
+  return { solve };
+}
+
+if (typeof module !== "undefined") module.exports = { ENGINE, SOLVER };
+
+</script>
+<script>
+"use strict";
+const API = "https://v2.xivapi.com/api";
+const MAX_LEVEL = 100;
+const E = ENGINE();
+const A = E.ACTIONS;
+
+/* ===================== 保存 ===================== */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 保存できない環境では何もしない */ } },
+};
+
+/* ===================== API ===================== */
+const cache = new Map();
+async function api(path, params) {
+  const qs = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  const url = `${API}/${path}?${qs}`;
+  if (cache.has(url)) return cache.get(url);
+  let lastErr;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) { const j = await res.json(); cache.set(url, j); return j; }
+      lastErr = new Error(`HTTP ${res.status}`);
+      if (res.status < 500 && res.status !== 429) break;
+    } catch (e) { lastErr = e; }
+    await new Promise(r => setTimeout(r, 600 * (i + 1)));
+  }
+  throw lastErr;
+}
+const iconUrl = icon => icon && icon.path ? `${API}/asset?path=${encodeURIComponent(icon.path)}&format=png` : "";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const img = (icon, cls = "ico") => { const u = iconUrl(icon); return u ? `<img class="${cls}" src="${u}" alt="" loading="lazy">` : `<span class="${cls}"></span>`; };
+const fmt = n => Number(n).toLocaleString();
+
+const RECIPE_FIELDS = [
+  "ItemResult.Name", "ItemResult.Icon", "CraftType.Name", "CraftType@as(raw)",
+  "RecipeLevelTable.ClassJobLevel", "RecipeLevelTable.Stars", "RecipeLevelTable.Difficulty", "RecipeLevelTable.Quality",
+  "RecipeLevelTable.Durability", "RecipeLevelTable.ProgressDivider", "RecipeLevelTable.QualityDivider",
+  "RecipeLevelTable.ProgressModifier", "RecipeLevelTable.QualityModifier",
+  "DifficultyFactor", "QualityFactor", "DurabilityFactor", "RequiredCraftsmanship", "RequiredControl",
+  "MaterialQualityFactor", "CanHq", "IsExpert", "AmountResult",
+  "Ingredient[].Name", "Ingredient[].Icon", "Ingredient[].CanBeHq", "Ingredient[].LevelItem@as(raw)", "AmountIngredient",
+].join(",");
+
+/* ===================== 状態 ===================== */
+let recipe = null;     // 選んだレシピ
+let hq = [];           // 素材ごとのHQ数
+let seq = [];          // 手順（スキルのキー）
+let ctx = null;        // 計算用の値
+let worker = null, lastBest = null;
+const statsAll = store.get("cmm.stats", {});
+const settings = Object.assign({ width: "1000", wait: "std", echo: true, lock: false }, store.get("cmm.settings", {}));
+const skillIcons = new Map(); // 製作職ごとのスキルアイコン
+
+/* ===================== レシピ検索 ===================== */
+const $ = id => document.getElementById(id);
+function setStatus(id, text, isErr = false) { const el = $(id); el.textContent = text; el.classList.toggle("error", isErr); }
+
+$("searchForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("q").value.trim().replace(/"/g, "");
+  if (q.length < 2) { setStatus("searchStatus", "2文字以上入れてください。", true); return; }
+  setStatus("searchStatus", "検索しています…");
+  $("results").innerHTML = "";
+  try {
+    const d = await api("search", {
+      sheets: "Recipe", language: "ja", limit: 50,
+      fields: "ItemResult.Name,ItemResult.Icon,CraftType.Name,RecipeLevelTable.ClassJobLevel,RecipeLevelTable.Stars,IsExpert",
+      query: `+ItemResult.Name@ja~"${q}"`,
+    });
+    const rows = d.results.filter(r => r.fields.ItemResult?.fields?.Name);
+    setStatus("searchStatus", rows.length ? `${rows.length}件見つかりました。作るものを選んでください。` : "見つかりませんでした。別の言葉で試してください。");
+    $("results").innerHTML = rows.map(r => {
+      const f = r.fields, t = f.RecipeLevelTable.fields;
+      return `<li><button type="button" data-recipe="${r.row_id}">${img(f.ItemResult.fields.Icon)}
+        <span><b>${esc(f.ItemResult.fields.Name)}</b><br><span class="meta">${esc(f.CraftType.fields.Name)} Lv${t.ClassJobLevel} <span class="stars">${"★".repeat(t.Stars)}</span>${f.IsExpert ? " ・エキスパート" : ""}</span></span>
+        <span class="meta">選ぶ</span></button></li>`;
+    }).join("");
+  } catch (err) {
+    setStatus("searchStatus", `検索できませんでした（${err.message}）。時間をおいてもう一度お試しください。`, true);
+  }
+});
+$("results").addEventListener("click", e => {
+  const b = e.target.closest("[data-recipe]");
+  if (b) loadRecipe(+b.dataset.recipe, { keepSeq: false });
+});
+
+async function loadRecipe(id, { keepSeq, hqCounts } = {}) {
+  setStatus("searchStatus", "レシピを読み込んでいます…");
+  try {
+    const d = await api(`sheet/Recipe/${id}`, { language: "ja", fields: RECIPE_FIELDS });
+    const f = d.fields;
+    recipe = {
+      id, name: f.ItemResult.fields.Name, icon: f.ItemResult.fields.Icon,
+      craftType: f["CraftType@as(raw)"], crafter: f.CraftType.fields.Name, classJob: 8 + f["CraftType@as(raw)"],
+      rlt: f.RecipeLevelTable.fields, stars: f.RecipeLevelTable.fields.Stars,
+      DifficultyFactor: f.DifficultyFactor, QualityFactor: f.QualityFactor, DurabilityFactor: f.DurabilityFactor,
+      reqCraft: f.RequiredCraftsmanship, reqControl: f.RequiredControl, mqf: f.MaterialQualityFactor,
+      canHq: f.CanHq, IsExpert: f.IsExpert,
+      ings: f.Ingredient.map((ing, i) => ({ name: ing.fields.Name, icon: ing.fields.Icon, canHq: ing.fields.CanBeHq, lvl: ing.fields["LevelItem@as(raw)"], amt: f.AmountIngredient[i] }))
+        .filter(x => x.amt > 0 && x.name),
+    };
+    hq = recipe.ings.map((x, i) => Math.min(x.amt, Math.max(0, hqCounts?.[i] || 0)));
+    if (!keepSeq) seq = [];
+    $("results").innerHTML = "";
+    setStatus("searchStatus", "");
+    renderRecipe();
+    loadStatsForJob();
+    await loadSkillIcons(recipe.classJob);
+    update();
+  } catch (err) {
+    setStatus("searchStatus", `レシピを読み込めませんでした（${err.message}）。もう一度選んでください。`, true);
+  }
+}
+
+async function loadSkillIcons(classJob) {
+  if (skillIcons.has(classJob)) return;
+  const map = new Map();
+  try {
+    const [ca, ac] = await Promise.all([
+      api("search", { sheets: "CraftAction", language: "ja", limit: 100, fields: "Name,Icon", query: `+ClassJob=${classJob}` }),
+      api("search", { sheets: "Action", language: "ja", limit: 100, fields: "Name,Icon", query: `+ClassJob=${classJob} +IsPlayerAction=true` }),
+    ]);
+    for (const r of [...ca.results, ...ac.results]) map.set(r.fields.Name, r.fields.Icon);
+  } catch { /* アイコンが取れなくても計算はできる */ }
+  skillIcons.set(classJob, map);
+}
+const skillIcon = k => recipe ? skillIcons.get(recipe.classJob)?.get(A[k].name) : null;
+
+function initialQuality() {
+  if (!recipe || !recipe.canHq) return 0;
+  const maxQ = E.recipeValues(recipe).maxQuality;
+  let num = 0, den = 0;
+  recipe.ings.forEach((x, i) => { if (x.canHq) { num += hq[i] * x.lvl; den += x.amt * x.lvl; } });
+  return den ? Math.floor(maxQ * recipe.mqf / 100 * num / den) : 0;
+}
+
+function renderRecipe() {
+  const box = $("recipeBox");
+  if (!recipe) { box.hidden = true; return; }
+  const v = E.recipeValues(recipe);
+  const hqIngs = recipe.ings.map((x, i) => ({ ...x, i })).filter(x => x.canHq && recipe.canHq);
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="recipe-head">${img(recipe.icon, "ico lg")}<div style="min-width:0">
+      <div class="name">${esc(recipe.name)}</div>
+      <div class="meta">${esc(recipe.crafter)} ・ レシピLv${recipe.rlt.ClassJobLevel} <span class="stars">${"★".repeat(recipe.stars)}</span></div></div></div>
+    <dl class="facts">
+      <div><dt>必要工数</dt><dd>${fmt(v.difficulty)}</dd></div>
+      <div><dt>最大品質</dt><dd>${fmt(v.maxQuality)}</dd></div>
+      <div><dt>耐久</dt><dd>${v.durability}</dd></div>
+      <div><dt>必要作業精度</dt><dd>${recipe.reqCraft ? fmt(recipe.reqCraft) : "―"}</dd></div>
+      <div><dt>必要加工精度</dt><dd>${recipe.reqControl ? fmt(recipe.reqControl) : "―"}</dd></div>
+      <div><dt>初期品質</dt><dd id="iqVal">${fmt(initialQuality())}</dd></div>
+    </dl>
+    ${recipe.IsExpert ? `<p class="warnbox">エキスパートレシピは状態の出方が特殊なため、計算どおりに進みません。自動提案は使えません。</p>` : ""}
+    ${!recipe.canHq ? `<p class="note">このアイテムはHQにならないため、品質は完成に関係しません。</p>` : ""}
+    ${hqIngs.length ? `<div><h3>HQ素材 <small>HQで使う個数を入れると初期品質が上がります</small></h3>
+      <div class="hq-list" style="margin-top:8px">${hqIngs.map(x => `<label class="hq-item">${img(x.icon, "ico sm")}<span>${esc(x.name)} <span class="meta">×${x.amt}</span></span>
+        <input type="number" min="0" max="${x.amt}" value="${hq[x.i] || ""}" placeholder="0" data-hq="${x.i}" inputmode="numeric" aria-label="${esc(x.name)}のHQ数"></label>`).join("")}</div></div>` : ""}`;
+}
+$("recipeBox").addEventListener("input", e => {
+  const i = e.target.dataset.hq;
+  if (i === undefined) return;
+  const max = recipe.ings[i].amt;
+  hq[i] = Math.min(max, Math.max(0, Math.floor(+e.target.value || 0)));
+  $("iqVal").textContent = fmt(initialQuality());
+  update();
+});
+
+/* ===================== ステータス ===================== */
+const JOB_NAMES = { 8: "木工師", 9: "鍛冶師", 10: "甲冑師", 11: "彫金師", 12: "革細工師", 13: "裁縫師", 14: "錬金術師", 15: "調理師" };
+const STAT_IDS = { level: "stLevel", craftsmanship: "stCraft", control: "stControl", cp: "stCp" };
+function loadStatsForJob(over) {
+  const st = over || statsAll[recipe?.classJob] || { level: MAX_LEVEL };
+  for (const [k, id] of Object.entries(STAT_IDS)) $(id).value = st[k] ?? "";
+  $("statsJob").textContent = recipe ? `${JOB_NAMES[recipe.classJob] || recipe.crafter}のステータス（製作職ごとに保存）` : "レシピを選ぶと製作職が決まります";
+}
+function readStats() {
+  const st = {};
+  for (const [k, id] of Object.entries(STAT_IDS)) st[k] = Math.max(0, Math.floor(+$(id).value || 0));
+  st.level = Math.min(MAX_LEVEL, Math.max(1, st.level || MAX_LEVEL));
+  return st;
+}
+for (const id of Object.values(STAT_IDS)) $(id).addEventListener("input", () => {
+  if (recipe) { statsAll[recipe.classJob] = readStats(); store.set("cmm.stats", statsAll); }
+  update();
+});
+
+/* ===================== 計算と表示 ===================== */
+const BUFF_LABEL = { inno: "イノベ", ven: "ヴェネ", gs: "グレスト", wn: "倹約", manip: "マニピュ", mm: "確信", fa: "最終確認" };
+function statsReady(st) { return st.craftsmanship > 0 && st.control > 0 && st.cp >= 0; }
+
+function update() {
+  const st = readStats();
+  ctx = recipe && statsReady(st) ? E.makeContext(recipe, st, initialQuality()) : null;
+  const note = $("statsNote");
+  if (recipe && ctx) {
+    const lack = [];
+    if (recipe.reqCraft && st.craftsmanship < recipe.reqCraft) lack.push(`作業精度があと${fmt(recipe.reqCraft - st.craftsmanship)}`);
+    if (recipe.reqControl && st.control < recipe.reqControl) lack.push(`加工精度があと${fmt(recipe.reqControl - st.control)}`);
+    note.innerHTML = `作業1回（効率100）で進捗 <b class="num">${fmt(ctx.bp)}</b>、加工1回（効率100）で品質 <b class="num">${fmt(ctx.bq)}</b>。` +
+      (lack.length ? `<span style="color:var(--warn)">このレシピを始めるには${lack.join("、")}必要です。</span>` : "食事・薬込みの数値を入れてください。");
+  } else {
+    note.textContent = "食事・薬を使う場合は、使ったあとの数値を入れてください。製作職ごとに保存されます。";
+  }
+  renderPalette(st);
+  renderSequence();
+  renderMacros();
+  store.set("cmm.last", { r: recipe?.id, a: seq, h: hq });
+  $("solveBtn").disabled = !ctx || recipe.IsExpert || !!worker;
+}
+
+const GROUPS = [
+  ["作業（進捗を上げる）", ["basicSynth", "carefulSynth", "groundwork", "prudentSynth", "muscleMemory", "delicateSynth"]],
+  ["加工（品質を上げる）", ["basicTouch", "standardTouch", "advancedTouch", "refinedTouch", "prudentTouch", "prepTouch", "reflect", "byregot", "trainedFinesse", "trainedEye"]],
+  ["バフ", ["innovation", "veneration", "greatStrides", "wasteNot", "wasteNot2", "manipulation", "finalAppraisal"]],
+  ["回復・その他", ["mastersMend", "immaculateMend", "trainedPerfection", "observe"]],
+];
+function renderPalette(st) {
+  $("palette").innerHTML = GROUPS.map(([label, keys]) => `<div class="group"><span>${label}</span><div class="skills">${
+    keys.map(k => {
+      const a = A[k], locked = st.level < a.lv;
+      return `<button type="button" class="skill" data-add="${k}" ${locked || !recipe ? "disabled" : ""} title="${esc(a.name)}${locked ? `（Lv${a.lv}で習得）` : ""}">${img(skillIcon(k), "ico sm")}${esc(a.name)}<span class="cp">${a.cp ? a.cp : ""}</span></button>`;
+    }).join("")}</div></div>`).join("");
+}
+$("palette").addEventListener("click", e => {
+  const b = e.target.closest("[data-add]");
+  if (!b) return;
+  seq.push(b.dataset.add);
+  update();
+});
+
+function meter(label, cur, max, cls = "") {
+  const pct = max ? Math.max(0, Math.min(100, cur / max * 100)) : 0;
+  return `<div class="meter"><div class="label"><span>${label}</span><b>${fmt(cur)} / ${fmt(max)}</b></div><div class="bar ${cls}"><i style="width:${pct}%"></i></div></div>`;
+}
+function renderSequence() {
+  const body = $("seqBody");
+  if (!ctx) {
+    $("meters").innerHTML = "";
+    $("verdict").textContent = recipe ? "作業精度・加工精度・CPを入れると計算を始めます。" : "";
+    body.innerHTML = `<tr><td colspan="9" class="empty">${recipe ? "ステータスを入れてください。" : "まずレシピを選んでください。"}</td></tr>`;
+    return;
+  }
+  const sim = E.simulate(ctx, seq), f = sim.final;
+  $("meters").innerHTML =
+    meter("進捗", Math.min(f.progress, ctx.difficulty), ctx.difficulty) +
+    meter("品質", Math.min(f.quality, ctx.maxQuality), ctx.maxQuality, "q") +
+    meter("耐久", Math.max(0, f.durability), ctx.durability) +
+    meter("CP", f.cp, ctx.cpMax);
+  const qp = (100 * Math.min(f.quality, ctx.maxQuality) / ctx.maxQuality).toFixed(1);
+  const err = sim.rows.find(r => r.error);
+  let v;
+  if (f.done) v = `<span class="verdict ok">完成します</span>　品質 ${qp}%・残りCP ${f.cp}・${sim.rows.length}手`;
+  else if (f.failed) v = `<span class="verdict bad">耐久が尽きて失敗します</span>（${sim.rows.length}手目）`;
+  else if (err) v = `<span class="verdict bad">${sim.rows.length}手目の「${esc(A[err.key].name)}」が使えません：${esc(err.error)}</span>`;
+  else if (seq.length) v = `<span class="verdict bad">まだ完成しません</span>　進捗があと ${fmt(ctx.difficulty - f.progress)} 足りません`;
+  else v = "";
+  $("verdict").innerHTML = v;
+
+  if (!seq.length) { body.innerHTML = `<tr><td colspan="9" class="empty">「自動で提案」を押すか、上のスキルを押して手順を作ってください。</td></tr>`; return; }
+  body.innerHTML = seq.map((k, i) => {
+    const r = sim.rows[i], a = A[k];
+    let cls = "", cells;
+    if (!r) { cls = "skip"; cells = `<td colspan="6">（前の手で止まるため計算しません）</td>`; }
+    else if (r.error) { cls = "err"; cells = `<td colspan="6" class="why">使えません：${esc(r.error)}</td>`; }
+    else {
+      const s = r.state;
+      if (s.done) cls = "done";
+      const buffs = Object.entries(BUFF_LABEL).filter(([b]) => s[b] > 0).map(([b, l]) => `<span class="buff">${l}${s[b]}</span>`).join("") + (s.tpActive ? `<span class="buff">絶技</span>` : "");
+      cells = `<td class="r num">${fmt(Math.min(s.progress, ctx.difficulty))}</td><td class="r num">${fmt(Math.min(s.quality, ctx.maxQuality))}</td>
+        <td class="r num">${Math.max(0, s.durability)}</td><td class="r num">${s.cp}</td><td class="r num">${s.iq}</td><td><div class="buffs">${buffs}</div></td>`;
+    }
+    return `<tr class="${cls}" draggable="true" data-i="${i}"><td class="n">${i + 1}</td><td><span class="sk">${img(skillIcon(k), "ico sm")}${esc(a.name)}</span></td>${cells}
+      <td><div class="ops"><button type="button" data-op="up" data-i="${i}" aria-label="${i + 1}手目を上へ">↑</button><button type="button" data-op="down" data-i="${i}" aria-label="${i + 1}手目を下へ">↓</button><button type="button" data-op="del" data-i="${i}" aria-label="${i + 1}手目を削除">×</button></div></td></tr>`;
+  }).join("");
+}
+$("seqBody").addEventListener("click", e => {
+  const b = e.target.closest("[data-op]");
+  if (!b) return;
+  const i = +b.dataset.i;
+  if (b.dataset.op === "del") seq.splice(i, 1);
+  if (b.dataset.op === "up" && i > 0) [seq[i - 1], seq[i]] = [seq[i], seq[i - 1]];
+  if (b.dataset.op === "down" && i < seq.length - 1) [seq[i + 1], seq[i]] = [seq[i], seq[i + 1]];
+  update();
+});
+// ドラッグで並べ替え
+let dragFrom = null;
+$("seqBody").addEventListener("dragstart", e => { const tr = e.target.closest("tr[data-i]"); if (tr) { dragFrom = +tr.dataset.i; e.dataTransfer.effectAllowed = "move"; } });
+$("seqBody").addEventListener("dragover", e => {
+  const tr = e.target.closest("tr[data-i]"); if (dragFrom === null || !tr) return;
+  e.preventDefault();
+  document.querySelectorAll("#seqBody .drag-over").forEach(x => x.classList.remove("drag-over"));
+  tr.classList.add("drag-over");
+});
+$("seqBody").addEventListener("drop", e => {
+  const tr = e.target.closest("tr[data-i]"); if (dragFrom === null || !tr) return;
+  e.preventDefault();
+  const to = +tr.dataset.i, [k] = seq.splice(dragFrom, 1);
+  seq.splice(to, 0, k); dragFrom = null; update();
+});
+$("seqBody").addEventListener("dragend", () => { dragFrom = null; document.querySelectorAll("#seqBody .drag-over").forEach(x => x.classList.remove("drag-over")); });
+$("clearBtn").addEventListener("click", () => { seq = []; update(); });
+
+/* ===================== 自動提案（Web Worker） ===================== */
+function makeWorker() {
+  const src = `${ENGINE.toString()}\n${SOLVER.toString()}\n` +
+    `const E = ENGINE(), S = SOLVER(E);\n` +
+    `onmessage = e => { const { ctx, width } = e.data; let last = 0;\n` +
+    `  const best = S.solve(ctx, { width }, (depth, b) => { const now = Date.now(); if (now - last > 200) { last = now; postMessage({ type: "progress", depth, best: b }); } });\n` +
+    `  postMessage({ type: "done", best }); };`;
+  return new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+}
+function finishSolve(best, stopped) {
+  if (worker) { worker.terminate(); worker = null; }
+  $("stopBtn").hidden = true;
+  if (best && best.seq.length) {
+    seq = best.seq.slice();
+    const pct = (100 * best.quality / ctx.maxQuality).toFixed(1);
+    setStatus("solveStatus", `${stopped ? "途中までの結果です。" : ""}${seq.length}手、品質 ${pct}% の手順を見つけました。`);
+  } else {
+    setStatus("solveStatus", "このステータスで完成できる手順が見つかりませんでした。作業精度やCPを上げるか、食事・薬を使ってみてください。", true);
+  }
+  update();
+}
+$("solveBtn").addEventListener("click", () => {
+  if (!ctx || worker) return;
+  lastBest = null;
+  worker = makeWorker();
+  $("stopBtn").hidden = false;
+  $("solveBtn").disabled = true;
+  setStatus("solveStatus", "計算しています…");
+  worker.onmessage = e => {
+    if (e.data.type === "progress") { lastBest = e.data.best; setStatus("solveStatus", `計算しています…（${e.data.depth}手目まで探索）`); }
+    else finishSolve(e.data.best, false);
+  };
+  worker.onerror = () => { finishSolve(null, false); setStatus("solveStatus", "計算中に問題が起きました。もう一度お試しください。", true); };
+  worker.postMessage({ ctx, width: +$("width").value });
+});
+$("stopBtn").addEventListener("click", () => finishSolve(lastBest, true));
+$("width").addEventListener("change", () => { settings.width = $("width").value; store.set("cmm.settings", settings); });
+
+/* ===================== マクロ ===================== */
+function macroText() {
+  const slow = $("waitSlow").checked, echo = $("optEcho").checked, lock = $("optLock").checked;
+  const sim = ctx ? E.simulate(ctx, seq) : null;
+  const n = sim ? sim.rows.filter(r => !r.error).length : seq.length;
+  const keys = seq.slice(0, n);
+  const perMacro = 15 - (echo ? 1 : 0) - (lock ? 1 : 0);
+  const parts = [];
+  for (let i = 0; i < keys.length; i += perMacro) parts.push(keys.slice(i, i + perMacro));
+  return parts.map((part, pi) => {
+    const lines = [];
+    if (lock) lines.push("/mlock");
+    for (const k of part) {
+      const a = A[k], wait = slow ? 3 : (["synth", "touch", "both"].includes(a.kind) ? 3 : 2);
+      const name = /\s/.test(a.name) ? `"${a.name}"` : a.name;
+      lines.push(`/ac ${name} <wait.${wait}>`);
+    }
+    if (echo) lines.push(pi < parts.length - 1 ? `/echo マクロ${pi + 1}終了 次はマクロ${pi + 2} <se.1>` : `/echo 完成 <se.5>`);
+    return lines.join("\n");
+  });
+}
+function renderMacros() {
+  const box = $("macros");
+  const ms = seq.length ? macroText() : [];
+  if (!ms.length) { box.innerHTML = `<p class="empty">手順を作るとマクロが表示されます。</p>`; return; }
+  box.innerHTML = ms.map((m, i) => `<article class="macro"><header><b>マクロ${i + 1}</b><button class="btn small" type="button" data-copy="${i}">コピー</button></header><pre>${esc(m)}</pre></article>`).join("");
+  box.dataset.texts = JSON.stringify(ms);
+}
+async function copyText(text, label) {
+  try { await navigator.clipboard.writeText(text); setStatus("copyStatus", `${label}をコピーしました。`); }
+  catch {
+    const ta = $("copyArea"); ta.value = text; ta.select();
+    try { document.execCommand("copy"); setStatus("copyStatus", `${label}をコピーしました。`); }
+    catch { setStatus("copyStatus", "コピーできませんでした。枠内の文字を選んでコピーしてください。", true); }
+  }
+}
+$("macros").addEventListener("click", e => {
+  const b = e.target.closest("[data-copy]");
+  if (!b) return;
+  const ms = JSON.parse($("macros").dataset.texts || "[]");
+  copyText(ms[+b.dataset.copy], `マクロ${+b.dataset.copy + 1}`);
+});
+for (const id of ["waitStd", "waitSlow", "optEcho", "optLock"]) $(id).addEventListener("change", () => {
+  Object.assign(settings, { wait: $("waitSlow").checked ? "slow" : "std", echo: $("optEcho").checked, lock: $("optLock").checked });
+  store.set("cmm.settings", settings);
+  renderMacros();
+});
+
+/* ===================== 共有リンク ===================== */
+const CODE_CHARS = "0123456789abcdefghijklmnopqrstuvwxyz";
+function shareHash() {
+  const st = readStats();
+  return `#r=${recipe.id}&s=${st.level},${st.craftsmanship},${st.control},${st.cp}&h=${hq.join(",")}&a=${seq.map(k => CODE_CHARS[E.CODE[k]]).join("")}`;
+}
+$("shareBtn").addEventListener("click", () => {
+  if (!recipe) { setStatus("copyStatus", "先にレシピを選んでください。", true); return; }
+  const url = location.href.split("#")[0] + shareHash();
+  copyText(url, "共有リンク");
+});
+function parseHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (!h.get("r")) return null;
+  const [level, craftsmanship, control, cp] = (h.get("s") || "").split(",").map(Number);
+  return {
+    r: +h.get("r"),
+    stats: Number.isFinite(cp) ? { level, craftsmanship, control, cp } : null,
+    hq: (h.get("h") || "").split(",").map(Number),
+    a: [...(h.get("a") || "")].map(c => E.KEYS[CODE_CHARS.indexOf(c)]).filter(Boolean),
+  };
+}
+
+/* ===================== 起動 ===================== */
+(async function init() {
+  $("width").value = settings.width;
+  $("waitSlow").checked = settings.wait === "slow"; $("waitStd").checked = settings.wait !== "slow";
+  $("optEcho").checked = settings.echo; $("optLock").checked = settings.lock;
+  update();
+  const shared = parseHash(), last = store.get("cmm.last", null);
+  if (shared) {
+    seq = shared.a;
+    await loadRecipe(shared.r, { keepSeq: true, hqCounts: shared.hq });
+    if (shared.stats && recipe) { loadStatsForJob(shared.stats); update(); }
+    history.replaceState(null, "", location.pathname + location.search);
+  } else if (last?.r) {
+    seq = last.a || [];
+    await loadRecipe(last.r, { keepSeq: true, hqCounts: last.h });
+  }
+})();
+</script>
+</body>
+</html>
