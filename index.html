@@ -479,11 +479,16 @@ function SOLVER(E) {
       const key = `${s.progress}|${s.durability}|${s.cp}|${s.ven}|${s.mm}|${s.wn}|${s.manip}|${s.tpActive ? 1 : 0}${s.tpUsed ? 1 : 0}`;
       const hit = finMemo.get(key);
       if (hit !== undefined) return hit;
-      let best = null;
+      // cheap：CPが一番残る仕上げ（品質を上げる余地の見積もり用）
+      // fast：手数が一番少ない仕上げ（候補として記録する手順用）
+      let cheap = null, fast = null;
       for (const pre of PREFIX) for (const pol of POLICIES) {
         const r = runPolicy(s, pre, pol);
-        if (r && (!best || r.cp > best.cp || (r.cp === best.cp && r.seq.length < best.seq.length))) best = r;
+        if (!r) continue;
+        if (!cheap || r.cp > cheap.cp || (r.cp === cheap.cp && r.seq.length < cheap.seq.length)) cheap = r;
+        if (!fast || r.seq.length < fast.seq.length || (r.seq.length === fast.seq.length && r.cp > fast.cp)) fast = r;
       }
+      const best = cheap ? { seq: cheap.seq, cp: cheap.cp, fast } : null;
       if (finMemo.size > 200000) finMemo.clear();
       finMemo.set(key, best);
       return best;
@@ -514,6 +519,14 @@ function SOLVER(E) {
       return Math.min(q, qCap);
     }
 
+    // 品質100%に届く見込みのある状態は、残りの手数が少ない順に優先する
+    function scoreState(s, fin) {
+      const pot = potential(s, fin.cp);
+      if (pot < qCap * 1.1 && s.quality < qCap) return pot + Math.min(s.quality, qCap) * 0.05 + fin.cp * 0.01;
+      const touchesLeft = s.quality >= qCap ? 0 : Math.ceil((qCap - s.quality) / Math.max(1, ctx.bq * (1 + s.iq * 0.1) * 1.5));
+      const stepsLeft = touchesLeft + fin.fast.seq.length;
+      return qCap * 2 - stepsLeft * ctx.bq + fin.cp * 0.01;
+    }
     const stateKey = s => `${s.progress}|${Math.min(s.quality, qCap)}|${s.durability}|${s.cp}|${s.iq}|${s.inno}|${s.ven}|${s.gs}|${s.wn}|${s.manip}|${s.mm}|${s.combo}|${s.tpActive ? 1 : 0}${s.tpUsed ? 1 : 0}`;
     const better = (a, b) => !b || a.quality > b.quality || (a.quality === b.quality && (a.seq.length < b.seq.length || (a.seq.length === b.seq.length && a.cp > b.cp)));
 
@@ -563,9 +576,10 @@ function SOLVER(E) {
         const fin = finish(c.s);
         if (!fin) continue;
         consider(c.seq.concat(fin.seq), c.s.quality, fin.cp);
+        consider(c.seq.concat(fin.fast.seq), c.s.quality, fin.fast.cp);
         c.score = opts.mode === "simple"
           ? Math.min(c.s.quality, qCap) + (c.s.quality < qCap ? c.s.iq * ctx.bq * 0.12 : 0) + wCP * fin.cp + wDur * c.s.durability * 0.5
-          : potential(c.s, fin.cp) + Math.min(c.s.quality, qCap) * 0.05 + fin.cp * 0.01;
+          : scoreState(c.s, fin);
         kept.push(c);
       }
       kept.sort((a, b) => b.score - a.score);
